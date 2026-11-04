@@ -1,0 +1,10 @@
+{
+  "name": "passerby-paint",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Deterministic local-color illustration effect for provided person masks",
+  "scripts": {
+    "check": "node --check engine.js && node --check app.js"
+  },
+  "license": "UNLICENSED"
+}

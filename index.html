@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>路人画布 · 手绘色块实验室</title><link rel="icon" href="data:,"><link rel="stylesheet" href="style.css"></head>
+<body>
+<header><a class="brand" href="#"><span class="brand-icon">▨</span> 路人画布</a><span class="subtitle">把路人，留成画里的颜色。</span><span class="local">本地处理 · 图片不上传</span></header>
+<main>
+<aside>
+ <div class="intro"><h1>手绘色块</h1><p>保留衣着的大块颜色，<br>让细节安静下来。</p></div>
+ <section><div class="section-title"><b>01</b><h2>选择照片</h2></div><div class="samples"><button class="sample active" data-sample="0"><img id="thumb0" alt="银杏树下示例"><span>银杏树下</span></button><button class="sample" data-sample="1"><img id="thumb1" alt="故宫广场示例"><span>故宫广场</span></button></div>
+ <div class="upload-row"><label class="file-button">＋ 导入原图<input id="photoFile" type="file" accept="image/png,image/jpeg,image/webp"></label><label class="file-button">＋ 导入 mask<input id="maskFile" type="file" accept="image/png,image/jpeg,image/webp"></label></div><p id="inputInfo" class="hint">白色区域处理，黑色区域保留。</p></section>
+ <section><div class="section-title"><b>02</b><h2>调出你的笔触</h2><button id="reset" class="text-button">重置</button></div>
+ <div class="presets"><button class="preset active" data-preset="reference">轻手绘</button><button class="preset" data-preset="flat">纯色块</button><button class="preset" data-preset="bold">粗笔触</button></div>
+ <label class="slider-label" for="colors">局部色数 <output id="colorsValue">5</output></label><input type="range" id="colors" min="3" max="12" value="5"><div class="range-legend"><span>更简洁</span><span>更多配色</span></div>
+ <label class="slider-label" for="simplify">色块简化 <output id="simplifyValue">75</output></label><input type="range" id="simplify" min="0" max="100" value="75"><div class="range-legend"><span>保留层次</span><span>合并细节</span></div>
+ <label class="slider-label" for="texture">手绘肌理 <output id="textureValue">22</output></label><input type="range" id="texture" min="0" max="100" value="22">
+ <label class="slider-label" for="edge">色块边缘笔触 <output id="edgeValue">20</output></label><input type="range" id="edge" min="0" max="100" value="20">
+ <button id="render" class="primary">生成手绘色块 <span>↗</span></button><p class="hint">调好参数后点击生成。所有色块均为不透明填充。</p></section>
+ <details><summary>修补处理范围</summary><p class="hint">mask 太宽或有遗漏时，可在画面上涂抹修补。切换其他视图可结束修补。</p><div class="brush-row"><button id="paint" class="small-button">补画区域</button><button id="erase" class="small-button">擦除区域</button><button id="undo" class="small-button" disabled>撤销</button></div><label class="slider-label" for="brushSize">笔刷大小 <output id="brushSizeValue">25</output></label><input id="brushSize" type="range" min="4" max="100" value="25"><button id="saveMask" class="text-button">导出当前 mask</button></details>
+ <details><summary>效果是怎样实现的？</summary><p class="hint">现有业务 mask → 区域内取色与平滑 → 局部主色聚类 → 合并细碎色区 → 纸纹与笔触 → 局部合成。</p><p class="hint">本工具只验证色块效果。不会自动补全或重新分割路人；原始 mask 的边界决定最终处理范围。</p></details>
+</aside>
+<article class="workspace">
+ <div class="workspace-bar"><div class="view-tabs" role="group" aria-label="查看模式"><button class="active" data-view="result">效果</button><button data-view="compare">前后对比</button><button data-view="original">原图</button><button data-view="flat">纯色底</button><button data-view="mask">处理范围</button></div><button id="download" class="download" disabled>导出 PNG ↓</button></div>
+ <div class="stage" id="stage"><div class="empty-state" id="emptyState"><strong>先导入原图，再导入路人 mask</strong><p>照片留在你的浏览器里，生成后可直接导出 PNG。</p></div><div class="canvas-wrap" id="canvasWrap"><canvas id="preview" aria-label="图片预览"></canvas><div id="compareLabel" class="compare-label" hidden><span>原图</span><span>效果</span></div></div><div id="busy" class="busy" hidden><span class="spinner"></span><b>正在收集颜色、铺下笔触…</b></div></div>
+ <div id="compareControl" class="compare-control" hidden><label for="compare">拖动查看前后差异</label><input type="range" id="compare" min="0" max="100" value="50"></div>
+ <div class="status-row"><div id="status" role="status">导入一张原图和对应的路人 mask，开始制作。</div><span id="dimensions"></span></div>
+ <div id="notice" class="notice">请先导入原图与对应的路人 mask。白色区域处理，黑色区域保留。</div>
+ <div class="palette-row"><span>从照片里提取的颜色</span><div id="palette"></div><span id="timing"></span></div>
+</article>
+</main>
+<footer><span>路人画布 / EFFECT STUDY 01</span><span>白色 mask 内生成色块 · mask 外保留原像素</span></footer>
+<script src="samples.js"></script><script src="engine.js" id="engine-script"></script><script src="app.js"></script>
+</body></html>
