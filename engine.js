@@ -1,5 +1,5 @@
 /*
- * PasserbyEngine v1.2.0 — deterministic, mask-local flat colour illustration.
+ * PasserbyEngine v1.3.0 — deterministic, mask-local flat colour illustration.
  * No remote requests, generative-model inference or source-detail texture.
  * UNLICENSED: publication licence has not been selected.
  * Input photographs retain their own rights.
@@ -130,6 +130,131 @@
     }
     return removed;
   }
+  // Select a sampled RGB triplet closest to the channel medians. This keeps
+  // each region on one observed colour, including when its neighbours differ.
+  function representative(points, rgb) {
+    if (points.length === 1) return [0, 1, 2].map(c => Math.round(rgb[3 * points[0] + c]));
+    const hist = new Uint32Array(768);
+    for (const p of points) {
+      for (let c = 0; c < 3; c++) hist[c * 256 + Math.round(rgb[3 * p + c])]++;
+    }
+    const median = [0, 0, 0], target = Math.ceil(points.length / 2);
+    for (let c = 0; c < 3; c++) {
+      let sum = 0;
+      for (let v = 0; v < 256; v++) {
+        sum += hist[c * 256 + v];
+        if (sum >= target) { median[c] = v; break; }
+      }
+    }
+    let nearest = points[0], best = Infinity;
+    for (const p of points) {
+      const i = p * 3;
+      const d = (rgb[i] - median[0]) ** 2 + (rgb[i+1] - median[1]) ** 2 + (rgb[i+2] - median[2]) ** 2;
+      if (d < best) { nearest = p; best = d; }
+    }
+    return [0, 1, 2].map(c => Math.round(rgb[3 * nearest + c]));
+  }
+
+  function linearFromLab(l, a, b) {
+    const fy = (l + 16) / 116;
+    const invert = t => t > 6 / 29 ? t ** 3 : (t - 16 / 116) / 7.787;
+    const x = .95047 * invert(fy + a / 500), y = invert(fy), z = 1.08883 * invert(fy - b / 200);
+    return [
+      3.2404542*x - 1.5371385*y - .4985314*z,
+      -.969266*x + 1.8760108*y + .041556*z,
+      .0556434*x - .2040259*y + 1.0572252*z
+    ];
+  }
+
+  // Increase Lab chroma at fixed L* and hue. Stop on the sRGB boundary,
+  // and taper the adjustment near the neutral axis to avoid colouring greys.
+  function boostChroma(rgb, percent) {
+    const [l, a, b] = lab(...rgb);
+    const strength = clamp((Math.hypot(a, b) - 4) / 10, 0, 1) * percent / 100;
+    if (!strength) return rgb;
+    let lo = 1, hi = 1 + strength;
+    const convert = scale => linearFromLab(l, a * scale, b * scale);
+    const inGamut = color => color.every(v => v >= -1e-6 && v <= 1.000001);
+    let color = convert(hi);
+    if (!inGamut(color)) {
+      for (let i = 0; i < 12; i++) {
+        const mid = (lo + hi) / 2;
+        if (inGamut(convert(mid))) lo = mid; else hi = mid;
+      }
+      color = convert(lo);
+    }
+    return color.map(v => clamp(Math.round(255 * (v <= .0031308 ? 12.92 * v : 1.055 * v ** (1/2.4) - .055)), 0, 255));
+  }
+
+  // A single label can occur on unrelated pieces of a crowd. Enumerate
+  // connected islands, then recover only spatially coherent chroma departures.
+  // Recovery does not use brightness edges (e.g. eyebrows, wrinkles or folds).
+  function paintIslands(group, labels, ids, rgb, locals, filled, w, h, minArea, saturation) {
+    const {visited, residual, aAxis, bAxis} = locals;
+    const colors = new Map();
+    let recovered = 0;
+    function fill(points, source) {
+      const color = boostChroma(source, saturation);
+      for (const p of points) filled.set(color, 3 * p);
+      return color;
+    }
+    function flood(start, accept, mark) {
+      const points = [start];
+      mark(start);
+      for (let i = 0; i < points.length; i++) {
+        const p = points[i], x = p % w;
+        const visit = q => {
+          if (ids[q] === group.id && accept(q, p)) { mark(q); points.push(q); }
+        };
+        if (x) visit(p-1);
+        if (x+1 < w) visit(p+1);
+        if (p >= w) visit(p-w);
+        if (p+w < w*h) visit(p+w);
+      }
+      return points;
+    }
+    for (const start of group.points) {
+      if (visited[start]) continue;
+      const island = flood(start, q => !visited[q] && labels[q] === labels[start], q => { visited[q] = 1; });
+      const main = representative(island, rgb);
+      fill(island, main);
+      if (island.length < 2 * minArea) continue;
+      const [, a, b] = lab(...main);
+      for (const p of island) {
+        // Broad and noticeably different colour evidence is needed before
+        // introducing a new patch in a deliberately simplified drawing.
+        residual[p] = (aAxis[p]-a)**2 + (bAxis[p]-b)**2 >= 9 ** 2 ? 1 : 0;
+      }
+      for (const p of island) {
+        if (!residual[p]) continue;
+        const patch = flood(p,
+          (q, last) => residual[q] && labels[q] === labels[start] &&
+            (aAxis[q]-aAxis[last])**2 + (bAxis[q]-bAxis[last])**2 < 9 ** 2,
+          q => { residual[q] = 0; });
+        if (patch.length < minArea) continue;
+        let left = w, right = 0, top = h, bottom = 0;
+        for (const v of patch) {
+          const x = v % w, y = Math.floor(v / w);
+          left = Math.min(left,x); right = Math.max(right,x);
+          top = Math.min(top,y); bottom = Math.max(bottom,y);
+        }
+        if (right-left < 3 || bottom-top < 3 || patch.length < .18*(right-left+1)*(bottom-top+1)) continue;
+        const source = representative(patch, rgb);
+        const [, aa, bb] = lab(...source);
+        if ((aa-a)**2 + (bb-b)**2 < 10 ** 2) continue;
+        fill(patch, source);
+        recovered++;
+      }
+    }
+    // Report colours actually used, largest painted areas first.
+    for (const p of group.points) {
+      const i = 3*p, key = (filled[i]<<16) | (filled[i+1]<<8) | filled[i+2];
+      colors.set(key, (colors.get(key) || 0) + 1);
+    }
+    const palette = [...colors].sort((a,b) => b[1]-a[1]).map(([k]) => [k>>16,(k>>8)&255,k&255]);
+    return { colors: palette, recovered };
+  }
+
   function render(input, maskInput, options = {}) {
     const start = now(), width = input && input.width, height = input && input.height;
     if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || !input.data || input.data.length !== width * height * 4) throw new Error('原图数据无效。');
@@ -138,6 +263,7 @@
       colors: Math.round(clamp(Number(options.colors ?? 5), 3, 12)),
       simplify: clamp(Number(options.simplify ?? 75), 0, 100),
       texture: clamp(Number(options.texture ?? 22), 0, 100),
+      saturation: clamp(Number(options.saturation ?? 22), 0, 100),
       edge: clamp(Number(options.edge ?? 20), 0, 100),
       seed: Number.isFinite(Number(options.seed)) ? Number(options.seed) | 0 : 19
     };
@@ -158,12 +284,22 @@
     }
     const { ids, groups } = components(wm, w, h), labels = new Int16Array(w * h); labels.fill(-1);
     if (groups.length > 2048) throw new Error('mask 含有超过 2048 个零散区域，请先清理噪点后重试。');
-    const palettes = [], componentStats = []; let removedRegions = 0;
+    const filled = new Uint8Array(w*h*3);
+    const locals = {
+      visited: new Uint8Array(w*h), residual: new Uint8Array(w*h),
+      aAxis: new Float32Array(w*h), bAxis: new Float32Array(w*h)
+    };
+    const componentStats = []; let removedRegions = 0;
     for (const group of groups) {
       const count = group.points.length;
       const radius = Math.round(clamp(Math.sqrt(count) * (.012 + opts.simplify * .00032), 1, 8));
       const blurred = maskedBlur(group, ids, rgb, w, radius, 24 + opts.simplify * .38), labs = new Array(count);
-      for (let i = 0; i < count; i++) labs[i] = lab(blurred[i * 3], blurred[i * 3 + 1], blurred[i * 3 + 2]);
+      for (let i = 0; i < count; i++) {
+        const p = group.points[i];
+        const [l, a, b] = lab(blurred[i*3], blurred[i*3+1], blurred[i*3+2]);
+        locals.aAxis[p] = a; locals.bAxis[p] = b;
+        labs[i] = [l, a, b];
+      }
       const samples = [], stride = Math.max(1, Math.floor(count / 5000));
       for (let i = 0; i < count; i += stride) samples.push(labs[i]);
       const effectiveK = Math.min(opts.colors, Math.max(1, Math.round(Math.sqrt(count) / 3)));
@@ -185,16 +321,9 @@
       }
       const threshold = Math.round(clamp(count * (.0004 + opts.simplify * .000018), 2, 64));
       removedRegions += removeFragments(group, labels, ids, w, h, threshold, centers);
-      // Median channels from the original masked pixels restore real garment/skin
-      // colours after spatial smoothing; only the region colour is retained.
-      const hist = centers.map(() => [new Uint32Array(256), new Uint32Array(256), new Uint32Array(256), 0]);
-      for (const p of group.points) { const hh = hist[labels[p]]; hh[3]++; for (let c = 0; c < 3; c++) hh[c][clamp(Math.round(rgb[p * 3 + c]), 0, 255)]++; }
-      const palette = hist.map((hh, k) => {
-        if (!hh[3]) return [0, 0, 0];
-        return [0, 1, 2].map(c => { let total = 0; for (let i = 0; i < 256; i++) { total += hh[c][i]; if (total >= hh[3] / 2) return i; } return 0; });
-      });
-      palettes.push(palette);
-      componentStats.push({ area: count, radius, colors: palette.filter((_, k) => hist[k][3] > 0), minimumRegion: threshold });
+      const minArea = Math.round(clamp(threshold * .55, 12, 32));
+      const info = paintIslands(group, labels, ids, rgb, locals, filled, w, h, minArea, opts.saturation);
+      componentStats.push({ area: count, radius, colors: info.colors, recovered: info.recovered, minimumRegion: threshold });
     }
     const flat = new Uint8ClampedArray(original), result = new Uint8ClampedArray(original);
     const edgeAmp = opts.edge / 100 * .65, textureAmp = opts.texture / 100 * 15;
@@ -209,7 +338,7 @@
         const nx = clamp(Math.round((x + .5) * w / width - .5 + jx), 0, w - 1), ny = clamp(Math.round((y + .5) * h / height - .5 + jy), 0, h - 1), cand = ny * w + nx;
         if (ids[cand] === id) q = cand;
       }
-      const color = palettes[id][labels[q]], out = p * 4;
+      const offset = q * 3, out = p * 4;
       let delta = 0;
       if (textureAmp) {
         const paper = (hash(x, y, opts.seed) - .5) * .78;
@@ -217,19 +346,19 @@
         const fibre = (hash(Math.floor((x + y * .19) / 11), Math.floor(y / 2), opts.seed + 2) - .5) * .42;
         delta = textureAmp * (paper + wash + fibre);
       }
-      for (let c = 0; c < 3; c++) { flat[out + c] = color[c]; result[out + c] = clamp(Math.round(color[c] + delta), 0, 255); }
+      for (let c = 0; c < 3; c++) { flat[out + c] = filled[offset + c]; result[out + c] = clamp(Math.round(filled[offset + c] + delta), 0, 255); }
       flat[out + 3] = result[out + 3] = 255;
     }
     const stats = {
       durationMs: Math.round(now() - start), width, height, workingWidth: w, workingHeight: h,
       maskPixels, maskCoverage: maskPixels / n, components: groups.length, removedRegions,
       palette: componentStats.flatMap(c => c.colors), componentDetails: componentStats,
-      options: opts, version: '1.2.0', backgroundPreserved: true,
-      capabilities: 'provided-mask,mask-aware-bilateral,Lab-kmeans,region-simplification,opaque-fill,procedural-texture'
+      options: opts, version: '1.3.0', backgroundPreserved: true,
+      capabilities: 'provided-mask,mask-aware-bilateral,Lab-kmeans,region-simplification,local-source-colour,chroma-recovery,gamut-safe-chroma,opaque-fill,procedural-texture'
     };
     return { imageData: makeImage(result, width, height), flatImageData: makeImage(flat, width, height), stats, maskData: fullMask };
   }
-  const api = { render, version: '1.2.0' };
+  const api = { render, version: '1.3.0' };
   root.PasserbyEngine = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : window);

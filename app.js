@@ -3,12 +3,27 @@
 const $=id=>document.getElementById(id), canvas=$('preview'),ctx=canvas.getContext('2d',{willReadFrequently:true});
 const state={source:null,mask:null,originalMask:null,result:null,view:'result',brush:null,undo:[],drawing:false,loading:false,maskRevision:0,renderRevision:0};
 window.demoState=state;
-const defaults={colors:5,simplify:75,texture:22,edge:20,seed:19};
+const defaults={colors:5,simplify:75,texture:22,edge:20,saturation:22,seed:19};
 const presets={reference:defaults,flat:{...defaults,texture:0,edge:0},bold:{...defaults,colors:5,simplify:86,texture:55,edge:48}};
 let loadedToken=0;
 function status(message,error=false){$('status').textContent=message;$('status').classList.toggle('error',error);}
-function getOptions(){const o={seed:19};for(const k of ['colors','simplify','texture','edge'])o[k]=+$ (k).value;return o;}
-function setOptions(o){for(const k of ['colors','simplify','texture','edge']){$(k).value=o[k];$(k+'Value').value=o[k];}}
+const adjustableOptions = ['colors', 'simplify', 'saturation', 'texture', 'edge'];
+function getOptions() {
+ const options = {seed: defaults.seed};
+ for (const key of adjustableOptions) options[key] = Number($(key).value);
+ return options;
+}
+function updateOptionLabel(key) {
+ const value = $(key).value;
+ $(key + 'Value').value = key === 'saturation' ? '+' + value + '%' : value;
+ if (key === 'saturation') $(key).setAttribute('aria-valuetext', '增强 ' + value + '%');
+}
+function setOptions(options) {
+ for (const key of adjustableOptions) {
+  $(key).value = options[key];
+  updateOptionLabel(key);
+ }
+}
 function makeCanvas(data){const c=document.createElement('canvas');c.width=data.width;c.height=data.height;c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(data.data),data.width,data.height),0,0);return c;}
 function copyData(d){return new ImageData(new Uint8ClampedArray(d.data),d.width,d.height);}
 function markDirty(){state.renderRevision++;$('download').disabled=true;if(state.source)status('设置已改变，请点击「生成手绘色块」更新结果。');}
@@ -59,7 +74,13 @@ $('undo').onclick=()=>{const prev=state.undo.pop();if(!prev)return;state.mask.da
 $('paint').onclick=()=>enableBrush('paint');$('erase').onclick=()=>enableBrush('erase');$('saveMask').onclick=()=>state.mask?save(state.mask,'路人画布-mask.png'):status('尚未载入 mask。',true);
 document.querySelectorAll('[data-sample]').forEach(b=>b.onclick=()=>loadSample(+b.dataset.sample));document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>view(b.dataset.view));
 document.querySelectorAll('[data-preset]').forEach(b=>b.onclick=()=>{setOptions(presets[b.dataset.preset]);document.querySelectorAll('[data-preset]').forEach(x=>x.classList.toggle('active',x===b));markDirty();});
-for(const k of ['colors','simplify','texture','edge'])$(k).oninput=()=>{$(k+'Value').value=$(k).value;document.querySelectorAll('[data-preset]').forEach(b=>b.classList.remove('active'));markDirty();};
+for (const key of adjustableOptions) {
+ $(key).oninput = () => {
+  updateOptionLabel(key);
+  document.querySelectorAll('[data-preset]').forEach(button => button.classList.remove('active'));
+  markDirty();
+ };
+}
 $('brushSize').oninput=()=>{$('brushSizeValue').value=$('brushSize').value;};$('compare').oninput=draw;$('reset').onclick=()=>{setOptions(defaults);document.querySelectorAll('[data-preset]').forEach(b=>b.classList.toggle('active',b.dataset.preset==='reference'));markDirty();};$('render').onclick=render;
 $('download').onclick=()=>{if(state.result)save(state.result.imageData,'路人画布-'+(state.sourceName||'效果').replace(/\.[^.]+$/,'')+'.png');};
 $('photoFile').onchange=e=>{importFile(e.target.files[0],'photo');e.target.value='';};$('maskFile').onchange=e=>{importFile(e.target.files[0],'mask');e.target.value='';};
